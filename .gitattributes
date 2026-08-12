@@ -1,0 +1,6 @@
+# Normalise line endings so a repo shared across Windows, macOS and Linux
+# doesn't show phantom whole-file diffs.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.zip binary

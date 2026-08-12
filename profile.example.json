@@ -1,0 +1,58 @@
+{
+  "_readme": [
+    "SAMPLE ONLY - replace every list below with your own.",
+    "Copy this file to profile.json, or just use the 'What I want' tab in the UI.",
+    "",
+    "Nothing in this tool assumes any particular industry. The worked example",
+    "happens to be a web developer because it had to be something; a nurse, an",
+    "accountant or a copywriter replaces the four lists and everything else",
+    "works unchanged. Two more examples are at the bottom of this file.",
+    "",
+    "keywords   Specific skills, tools, certifications, specialisms. ONE hit on",
+    "           a page is a strong signal and always gets that page read.",
+    "roles      Job titles you would actually take.",
+    "vocabulary Broad, everyday words from your field. TWO hits opens the page",
+    "           filter, so it catches employers who describe the work without",
+    "           naming your exact tools. Keep these common, not niche. Leave it",
+    "           out and it is derived from roles + keywords, which is usually",
+    "           stricter than you want.",
+    "notes      Free text, read by the model as if briefing a recruiter. The",
+    "           single highest-value field. Say what to REJECT - that is what",
+    "           cuts the noise. Mention location, contract type, seniority, and",
+    "           anything that would make you decline on sight."
+  ],
+
+  "keywords": [
+    "javascript", "typescript", "react", "node.js", "postgres", "rest api"
+  ],
+
+  "roles": [
+    "frontend developer", "full stack developer", "software engineer",
+    "web developer"
+  ],
+
+  "vocabulary": [
+    "software", "developer", "engineer", "engineering", "programmer",
+    "backend", "frontend", "full stack", "web development", "api", "saas",
+    "codebase", "git", "agile", "database", "framework"
+  ],
+
+  "notes": "Replace this with your own. Example: Open to permanent and contract. Remote-first strongly preferred; on-site only within commuting distance of my city. Not interested in unpaid or equity-only roles, or anything requiring relocation. Junior positions are fine, principal-level is not.",
+
+  "_other_industries": {
+    "nurse": {
+      "keywords": ["ICU", "paediatrics", "NMC registered", "triage", "phlebotomy"],
+      "roles": ["staff nurse", "registered nurse", "ward sister", "bank nurse"],
+      "vocabulary": ["clinical", "patient", "ward", "healthcare", "nursing",
+                     "CQC", "care home", "NHS", "shift", "safeguarding"],
+      "notes": "Nights only. Will not relocate. Not interested in agency work."
+    },
+    "accountant": {
+      "keywords": ["ACCA", "CIMA", "IFRS", "audit", "payroll", "Xero", "Sage"],
+      "roles": ["management accountant", "financial controller", "bookkeeper"],
+      "vocabulary": ["accounts", "ledger", "reporting", "tax", "practice",
+                     "finance", "reconciliation", "month-end", "compliance"],
+      "notes": "Practice or industry both fine. Part-qualified roles welcome."
+    }
+  }
+}

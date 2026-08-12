@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Job Crawler</title>
+<style>
+:root{
+  --bg:#0f1115; --panel:#161a21; --panel2:#1c212a; --line:#272d38;
+  --ink:#e6e9ef; --dim:#8b95a7; --faint:#5b6577;
+  --accent:#5b9dff; --good:#3fbf87; --warn:#e0a33e; --bad:#e06c6c;
+  --radius:10px;
+}
+@media (prefers-color-scheme: light){
+  :root{ --bg:#f6f7f9; --panel:#fff; --panel2:#f0f2f5; --line:#dfe3ea;
+         --ink:#1a1f28; --dim:#5c6676; --faint:#8b95a7; }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+  font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--accent)}
+button,select,input,textarea{font:inherit;color:inherit}
+
+/* ---------- shell ---------- */
+header{position:sticky;top:0;z-index:20;background:var(--panel);
+  border-bottom:1px solid var(--line);padding:10px 16px}
+.bar{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.brand{font-weight:650;letter-spacing:-.01em;margin-right:2px}
+.brand small{color:var(--faint);font-weight:400;margin-left:8px}
+.spacer{flex:1}
+.chip{background:var(--panel2);border:1px solid var(--line);border-radius:99px;
+  padding:3px 10px;font-size:12.5px;color:var(--dim);white-space:nowrap}
+.chip b{color:var(--ink);font-weight:600}
+.dot{width:7px;height:7px;border-radius:99px;display:inline-block;margin-right:6px}
+.dot.on{background:var(--good)} .dot.off{background:var(--bad)}
+
+nav{display:flex;gap:2px;margin-top:10px;flex-wrap:wrap}
+nav button{background:none;border:0;padding:7px 12px;border-radius:8px;
+  color:var(--dim);cursor:pointer}
+nav button:hover{background:var(--panel2);color:var(--ink)}
+nav button.sel{background:var(--accent);color:#fff}
+nav button .n{opacity:.75;margin-left:5px;font-variant-numeric:tabular-nums}
+
+main{max-width:980px;margin:0 auto;padding:18px 16px 80px}
+
+/* ---------- controls ---------- */
+.toolbar{display:flex;gap:8px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
+input[type=search],input[type=text],input[type=number],select{
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;
+  padding:7px 10px;min-width:0}
+input[type=search]{flex:1;min-width:180px}
+label.inline{display:flex;gap:6px;align-items:center;color:var(--dim);font-size:13.5px}
+
+/* ---------- cards ---------- */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+  padding:14px 16px;margin-bottom:10px;transition:border-color .12s,transform .12s}
+.card.cursor{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent) inset}
+.card.done{opacity:.45}
+.card h3{margin:0 0 3px;font-size:16.5px;font-weight:620;letter-spacing:-.01em}
+.meta{color:var(--dim);font-size:13.5px;display:flex;gap:8px;
+  align-items:center;flex-wrap:wrap}
+.reason{margin:9px 0 0;color:var(--dim);font-size:14px}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
+.tag{background:var(--panel2);border:1px solid var(--line);border-radius:6px;
+  padding:1px 7px;font-size:12px;color:var(--dim)}
+.badge{font-size:11.5px;padding:2px 8px;border-radius:99px;font-weight:600;
+  text-transform:uppercase;letter-spacing:.04em}
+.b-new{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
+.b-interesting{background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn)}
+.b-applied{background:color-mix(in srgb,var(--good) 20%,transparent);color:var(--good)}
+.b-dismissed{background:var(--panel2);color:var(--faint)}
+.b-broken{background:color-mix(in srgb,var(--bad) 20%,transparent);color:var(--bad)}
+.check{border-left:3px solid var(--line);padding-left:10px;font-size:13.5px}
+.check.ok{border-color:var(--good)} .check.ok b{color:var(--good)}
+.check.dead b,.check.bad b{color:var(--bad)}
+.check.parked b,.check.empty b{color:var(--warn)}
+
+.actions{display:flex;gap:6px;margin-top:12px;flex-wrap:wrap}
+.actions button, .btn{background:var(--panel2);border:1px solid var(--line);
+  border-radius:8px;padding:6px 11px;cursor:pointer;font-size:13.5px;color:var(--dim)}
+.actions button:hover,.btn:hover{color:var(--ink);border-color:var(--faint)}
+.actions button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.btn.primary:hover{filter:brightness(1.08);color:#fff}
+.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,var(--line))}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+kbd{background:var(--panel2);border:1px solid var(--line);border-bottom-width:2px;
+  border-radius:5px;padding:0 5px;font:12px ui-monospace,monospace;color:var(--dim)}
+
+.empty{text-align:center;color:var(--faint);padding:64px 20px}
+.empty h2{color:var(--dim);font-weight:600;margin:0 0 6px}
+
+/* ---------- panels ---------- */
+.panel{background:var(--panel);border:1px solid var(--line);
+  border-radius:var(--radius);padding:16px;margin-bottom:14px}
+.panel h2{margin:0 0 12px;font-size:15px;font-weight:640}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.field{display:flex;flex-direction:column;gap:5px}
+.field span{font-size:12.5px;color:var(--dim)}
+textarea{width:100%;min-height:340px;background:var(--bg);border:1px solid var(--line);
+  border-radius:8px;padding:12px;font:13px/1.6 ui-monospace,Consolas,monospace;
+  resize:vertical}
+pre.log{background:#0a0c10;color:#c8d2e0;border:1px solid var(--line);border-radius:8px;
+  padding:12px;max-height:420px;overflow:auto;font:12.5px/1.55 ui-monospace,Consolas,monospace;
+  white-space:pre-wrap;word-break:break-word;margin:0}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line)}
+th{color:var(--dim);font-weight:600;font-size:12.5px}
+td.drop{color:var(--faint)}
+.hint{color:var(--faint);font-size:13px;margin-top:10px}
+.dim{color:var(--dim)}
+.panel.setup{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+.panel.setup h2{color:var(--warn)}
+.prob{display:flex;justify-content:space-between;gap:14px;align-items:center;
+  flex-wrap:wrap;padding:9px 0;border-bottom:1px solid var(--line)}
+.prob:last-of-type{border-bottom:0}
+.prob code{background:var(--bg);border:1px solid var(--line);border-radius:6px;
+  padding:4px 9px;font:12.5px ui-monospace,Consolas,monospace;white-space:nowrap}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);
+  background:var(--panel);border:1px solid var(--line);border-radius:8px;
+  padding:9px 16px;box-shadow:0 8px 28px #0006;z-index:50;font-size:14px}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="bar">
+    <span class="brand">Job Crawler<small id="lastrun"></small></span>
+    <span class="spacer"></span>
+    <span class="chip" id="c-health"></span>
+    <span class="chip">domains <b id="c-domains">0</b></span>
+    <span class="chip">read <b id="c-extracted">0</b></span>
+    <span class="chip">skipped <b id="c-gated">0</b></span>
+    <span class="chip">matches <b id="c-matches">0</b></span>
+  </div>
+  <nav id="tabs"></nav>
+</header>
+
+<main>
+  <div id="setup"></div>
+  <div id="view"></div>
+</main>
+
+<script>
+const $ = (s,r=document)=>r.querySelector(s);
+const api = async (p,o)=>{ const r = await fetch(p,o); if(!r.ok){
+  let m; try{ m=(await r.json()).error }catch(e){ m=r.statusText }
+  throw new Error(m||('HTTP '+r.status)) } return r.json() };
+const post = (p,b)=>api(p,{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify(b)});
+const esc = s => (s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const ago = iso => { if(!iso) return '';
+  const d=(Date.now()-new Date(iso))/1000;
+  if(d<3600) return Math.round(d/60)+'m ago';
+  if(d<86400) return Math.round(d/3600)+'h ago';
+  return Math.round(d/86400)+'d ago' };
+function toast(msg){ const t=document.createElement('div'); t.className='toast';
+  t.textContent=msg; document.body.appendChild(t); setTimeout(()=>t.remove(),2200) }
+
+const TABS=[['new','To review'],['interesting','Shortlist'],['applied','Applied'],
+            ['dismissed','Dismissed'],['broken','Bad links'],['all','Everything'],
+            ['gated','Skipped pages'],['blocked','Blocked'],
+            ['profile','What I want'],['run','Run a scan']];
+const LISTS=['new','interesting','applied','dismissed','broken','all'];
+let tab='new', stats={}, rows=[], cursor=0, q='', checks={};
+
+// ---------------------------------------------------------------- chrome
+function drawSetup(h){
+  const box = $('#setup');
+  if(!h || h.ready){ box.innerHTML=''; return }
+  box.innerHTML = `<div class="panel setup">
+    <h2>Before this can run</h2>
+    ${h.problems.map(p=>`<div class="prob">
+        <div><b>${esc(p.what)}</b> — <span class="dim">${esc(p.why)}</span></div>
+        <code>${esc(p.fix)}</code></div>`).join('')}
+    <p class="hint">Python ${esc(h.python)} · this page needs no install of its own.</p>
+  </div>`;
+}
+
+async function refreshStats(){
+  try{
+    stats = await api('/api/stats');
+    const h = await api('/api/health');
+    drawSetup(h);
+    $('#c-domains').textContent = stats.domains;
+    $('#c-extracted').textContent = stats.extracted;
+    $('#c-gated').textContent = stats.gated;
+    $('#c-matches').textContent = stats.matches;
+    $('#lastrun').textContent = stats.last_run ? 'scanned '+ago(stats.last_run) : '';
+    const bad = !h.ollama || !h.model_ok;
+    $('#c-health').innerHTML =
+      `<span class="dot ${bad?'off':'on'}"></span>`
+      + (!h.ollama ? 'ollama down' : !h.model_ok ? 'model missing' : 'ready');
+  }catch(e){ /* header is cosmetic */ }
+  drawTabs();
+}
+function drawTabs(){
+  $('#tabs').innerHTML = TABS.map(([k,label])=>{
+    const n = ({new:stats.new,interesting:stats.interesting,applied:stats.applied,
+                dismissed:stats.dismissed,broken:stats.broken,
+                blocked:stats.blocked})[k];
+    return `<button data-t="${k}" class="${k===tab?'sel':''}">${label}` +
+           (n!==undefined?`<span class="n">${n??0}</span>`:'') + `</button>`;
+  }).join('');
+  $('#tabs').onclick = e => { const b=e.target.closest('button');
+    if(b){ tab=b.dataset.t; cursor=0; render() } };
+}
+
+// ---------------------------------------------------------------- postings
+async function loadRows(){
+  const p = new URLSearchParams();
+  if(tab==='all'){ p.set('match','0') } else { p.set('status',tab) }
+  if(q) p.set('q',q);
+  rows = await api('/api/postings?'+p);
+}
+
+const CHECK_LABEL = {ok:'link works',dead:'link is dead',parked:'holding page',
+                     empty:'page is empty',bad:'no usable URL'};
+function cardHTML(r,i){
+  const st = r.status||'new';
+  const link = r.url || r.page_url || ('https://'+r.domain);
+  const c = checks[r.key];
+  return `<article class="card ${i===cursor?'cursor':''} ${(st==='dismissed'||st==='broken')?'done':''}" data-i="${i}">
+    <h3>${esc(r.title)||'(untitled role)'}</h3>
+    <div class="meta">
+      <span class="badge b-${st}">${st==='broken'?'bad link':st}</span>
+      <strong>${esc(r.domain)}</strong>
+      ${r.location?'· '+esc(r.location):''}
+      ${r.employment_type?'· '+esc(r.employment_type):''}
+      · found ${ago(r.first_seen)}
+    </div>
+    ${r.match_reason?`<p class="reason">${esc(r.match_reason)}</p>`:''}
+    ${r.stack?.length?`<div class="tags">${r.stack.map(s=>`<span class="tag">${esc(s)}</span>`).join('')}</div>`:''}
+    ${c?`<p class="reason check ${c.state}"><b>${CHECK_LABEL[c.state]||c.state}</b> — ${esc(c.detail)}</p>`:''}
+    <div class="actions">
+      <a class="btn primary" href="${esc(link)}" target="_blank" rel="noopener">Open careers page ↗</a>
+      <button data-a="interesting" class="${st==='interesting'?'on':''}">Shortlist</button>
+      <button data-a="applied" class="${st==='applied'?'on':''}">Applied</button>
+      <button data-a="dismissed" class="${st==='dismissed'?'on':''}">Not for me</button>
+      <button data-a="broken" class="${st==='broken'?'on':''}">Bad link</button>
+      <button data-a="check">Test link</button>
+      <button data-a="block" title="Never show this company again">Block company</button>
+      ${r.location?`<button data-a="blockloc" title="Block everywhere matching this place">Block “${esc(r.location.slice(0,26))}”</button>`:''}
+      <button data-a="copy">Copy link</button>
+    </div>
+  </article>`;
+}
+
+async function setStatus(i,status){
+  const r = rows[i]; if(!r) return;
+  await post('/api/status',{key:r.key,status});
+  r.status = status;
+  if(tab!=='all' && tab!==status){ rows.splice(i,1); cursor=Math.min(cursor,rows.length-1) }
+  render(); refreshStats();
+}
+
+function renderList(){
+  const blurb = {
+    new:'Roles the scan thinks fit you, not yet triaged.',
+    interesting:'Your shortlist.',
+    applied:'Applications you have sent.',
+    dismissed:'Ruled out on the merits. Kept so they never resurface.',
+    broken:'The role looked fine but the page did not — dead links, holding pages, '
+          +'expired domains. Kept separately because these can come back: the crawl '
+          +'is a snapshot, and a site that was down may be up now.',
+    all:'Every posting found, including ones judged not to fit.'}[tab];
+  $('#view').innerHTML = `
+    <div class="toolbar">
+      <input type="search" id="q" placeholder="Search title, company, or reason…" value="${esc(q)}">
+      ${tab==='broken'&&rows.length?`<button class="btn" id="recheck">Re-test all ${rows.length} links</button>`:''}
+      <span class="chip">${rows.length} shown</span>
+    </div>
+    <p class="hint" style="margin:-6px 0 14px">${blurb}
+      &nbsp; <kbd>j</kbd><kbd>k</kbd> move · <kbd>o</kbd> open · <kbd>s</kbd> shortlist ·
+      <kbd>a</kbd> applied · <kbd>x</kbd> dismiss · <kbd>b</kbd> bad link</p>
+    ${rows.length ? rows.map(cardHTML).join('') : `<div class="empty">
+        <h2>Nothing here yet</h2>
+        <p>${tab==='new'?'Run a scan to find roles, or check the other tabs.':'Nothing in this list.'}</p>
+        ${tab==='new'?'<button class="btn primary" onclick="tab=\'run\';render()">Run a scan</button>':''}
+      </div>`}`;
+
+  const box = $('#q');
+  box.oninput = debounce(async e=>{ q=e.target.value; await loadRows(); renderList();
+    const b=$('#q'); b.focus(); b.setSelectionRange(b.value.length,b.value.length) },220);
+  const rc = $('#recheck');
+  if(rc) rc.onclick = async ()=>{
+    rc.disabled=true; rc.textContent='Testing…';
+    try{
+      const res = await post('/api/recheck',{keys:rows.map(r=>r.key)});
+      Object.assign(checks,res);
+      const back = Object.values(res).filter(v=>v.state==='ok').length;
+      renderList();
+      toast(back ? `${back} link(s) work again — move them back with Shortlist`
+                 : 'Still all broken');
+    }catch(e){ toast(e.message); rc.disabled=false; rc.textContent='Re-test all links' }
+  };
+
+  $('#view').onclick = async e=>{
+    const card = e.target.closest('.card'); if(!card) return;
+    const i = +card.dataset.i;
+    const act = e.target.closest('button')?.dataset.a;
+    if(!act){ cursor=i; return renderList() }
+    if(act==='copy'){ const r=rows[i];
+      navigator.clipboard.writeText(r.url||r.page_url||('https://'+r.domain));
+      return toast('Link copied') }
+    if(act==='block' || act==='blockloc'){
+      const r = rows[i];
+      const isLoc = act==='blockloc';
+      const val = isLoc ? r.location : r.domain;
+      if(isLoc && !confirm(`Hide every posting whose location contains:\n\n  "${val}"\n\n`
+          +`This is a plain text match, so keep it specific — blocking "remote" `
+          +`would hide most of your list.`)) return;
+      await post('/api/block',{kind: isLoc?'location':'domain', value: val});
+      toast(isLoc ? `Blocked locations containing “${val}”` : `Blocked ${val}`);
+      await loadRows(); renderList(); refreshStats();
+      return;
+    }
+    if(act==='check'){
+      const btn=e.target.closest('button'); btn.textContent='Testing…'; btn.disabled=true;
+      try{ Object.assign(checks, await post('/api/recheck',{keys:[rows[i].key]})); }
+      catch(err){ toast(err.message) }
+      return renderList();
+    }
+    await setStatus(i, rows[i].status===act ? 'new' : act);
+  };
+}
+
+function debounce(fn,ms){ let t; return (...a)=>{ clearTimeout(t); t=setTimeout(()=>fn(...a),ms) } }
+
+// ---------------------------------------------------------------- gated
+async function renderGated(){
+  const g = await api('/api/gated');
+  const drop = g.filter(r=>r.gate==='skip');
+  $('#view').innerHTML = `<div class="panel">
+    <h2>Pages skipped before reading</h2>
+    <p class="hint" style="margin-top:-4px">To keep scans fast, a page is only read
+      in full if it mentions something technical. ${drop.length} of ${g.length} were
+      skipped. If you see a company here you care about, add its terms to
+      <b>What I want</b> — or run a scan with the filter set to <i>Read everything</i>.</p>
+    <table><thead><tr><th></th><th>Company</th><th>Matched words</th></tr></thead><tbody>
+    ${g.map(r=>`<tr>
+      <td class="${r.gate==='skip'?'drop':''}">${r.gate==='skip'?'skipped':'read'}</td>
+      <td><a href="${esc(r.careers_url||'#')}" target="_blank" rel="noopener">${esc(r.domain)}</a></td>
+      <td class="drop">${esc(r.gate_terms||'—')}</td></tr>`).join('')}
+    </tbody></table></div>`;
+}
+
+// ---------------------------------------------------------------- blocked
+async function renderBlocked(){
+  const [bl, hidden] = await Promise.all([
+    api('/api/blocklist'), api('/api/postings?match=0&blocked=1')]);
+  const byDom = {};
+  hidden.forEach(r=>{ (byDom[r.domain] ||= []).push(r) });
+  $('#view').innerHTML = `<div class="panel">
+    <h2>Blocked</h2>
+    <p class="hint" style="margin-top:-4px">
+      <b>Companies</b> are matched by domain. <code>acme.com</code> blocks that site
+      and its subdomains; a leading dot like <code>.pk</code> blocks a whole TLD.
+      These are skipped <i>before</i> fetching, so they also make future scans faster.<br>
+      <b>Places</b> are plain text matched against the location on each posting —
+      so <code>india</code> also catches “Bengaluru, India”. These only hide results;
+      the location isn't known until after a page is read, so they can't save any work.</p>
+    <div class="grid">
+      <label class="field"><span>Companies — one per line</span>
+        <textarea id="b-dom" spellcheck="false" style="min-height:190px">${esc(bl.domains.join('\n'))}</textarea></label>
+      <label class="field"><span>Places — one per line</span>
+        <textarea id="b-loc" spellcheck="false" style="min-height:190px">${esc(bl.locations.join('\n'))}</textarea></label>
+    </div>
+    <div class="actions"><button class="btn primary" id="b-save">Save</button>
+      <span class="hint">${hidden.length} posting(s) currently hidden across ${Object.keys(byDom).length} company/companies.</span></div>
+   </div>
+   ${hidden.length?`<div class="panel"><h2>Currently hidden</h2>
+     <table><thead><tr><th>Company</th><th>Roles</th><th>Location</th></tr></thead><tbody>
+     ${Object.entries(byDom).map(([d,rs])=>`<tr>
+        <td>${esc(d)}</td>
+        <td class="drop">${esc(rs.map(x=>x.title).filter(Boolean).slice(0,3).join(', ')||'—')}${rs.length>3?` +${rs.length-3}`:''}</td>
+        <td class="drop">${esc(rs.find(x=>x.location)?.location||'—')}</td></tr>`).join('')}
+     </tbody></table>
+     <p class="hint">Remove a line above and save to bring these back.</p></div>`:''}`;
+
+  $('#b-save').onclick = async ()=>{
+    const split = s => s.split('\n').map(x=>x.trim()).filter(Boolean);
+    try{
+      await post('/api/blocklist',{domains:split($('#b-dom').value),
+                                   locations:split($('#b-loc').value)});
+      toast('Blocklist saved'); renderBlocked(); refreshStats();
+    }catch(e){ toast(e.message) }
+  };
+}
+
+// ---------------------------------------------------------------- profile
+async function renderProfile(){
+  const p = await api('/api/profile');
+  $('#view').innerHTML = `<div class="panel">
+    <h2>What I want <span class="chip" style="margin-left:6px">${p.path}</span></h2>
+    <p class="hint" style="margin-top:-4px">This is the single biggest lever on result
+      quality. <b>stack</b> and <b>roles</b> are keywords; <b>notes</b> is free text read
+      by the model — be specific about what to <i>reject</i>, and you get far less noise.</p>
+    <textarea id="ptext" spellcheck="false">${esc(p.text)}</textarea>
+    <div class="actions"><button class="btn primary" id="psave">Save</button>
+      <span class="hint" id="pmsg"></span></div></div>`;
+  $('#psave').onclick = async ()=>{
+    try{ await post('/api/profile',{text:$('#ptext').value});
+      toast('Saved to profile.json'); $('#pmsg').textContent='' }
+    catch(e){ $('#pmsg').textContent = 'Not saved — '+e.message }
+  };
+}
+
+// ---------------------------------------------------------------- run
+let pollTimer=null;
+// Measured on this machine: ~1 company fetched/sec at 16 workers, ~45% yield a
+// readable page, ~14% of those pass the filter, ~25s to read one.
+function scanEstimate(n){
+  const hours = Math.max(n/0.9, n*0.45*0.14*25)/3600;
+  return hours < 1 ? `about ${Math.round(hours*60)} minutes`
+       : hours < 24 ? `about ${hours.toFixed(1)} hours`
+       : `about ${(hours/24).toFixed(1)} days`;
+}
+async function renderRun(){
+  const [srcs, st, cr] = await Promise.all([
+    api('/api/sources'), api('/api/run'), api('/api/crawls')]);
+  $('#view').innerHTML = `
+   <div class="panel">
+    <h2>Scan careers pages for jobs</h2>
+    <div class="grid">
+      <label class="field"><span>Company list</span>
+        <select id="r-src">${srcs.map(s=>`<option value="${esc(s.file)}">${esc(s.file)} — ${s.rows} companies</option>`).join('')}
+        ${srcs.length?'':'<option value="">no CSV found — crawl first</option>'}</select></label>
+      <label class="field"><span>Which pages to read</span>
+        <select id="r-gate">
+          <option value="field">Pages that look like my field (recommended)</option>
+          <option value="keywords">Only pages naming my keywords (fastest)</option>
+          <option value="off">Every page (slowest)</option>
+        </select></label>
+      <label class="field"><span>Stop after N pages read</span>
+        <input type="number" id="r-cap" min="1" placeholder="blank = whole list"></label>
+      <label class="field"><span>Ignore job boards bigger than</span>
+        <input type="number" id="r-mp" value="20" min="1"></label>
+    </div>
+    <p class="hint" id="r-est"></p>
+    <div class="actions">
+      <button class="btn primary" id="r-go" ${st.running?'disabled':''}>Start scan</button>
+      <button class="btn danger" id="r-stop" ${st.running?'':'disabled'}>Stop</button>
+      <span class="hint">Reading a page takes ~25s on your machine. Safe to stop
+        any time — progress is saved, and re-running skips pages already read.</span>
+    </div>
+   </div>
+
+   <div class="panel">
+    <h2>Find more companies</h2>
+    <p class="hint" style="margin-top:-4px">Common Crawl is a free monthly crawl of
+      the web. This pulls out every site with a careers page and writes a new
+      company list you can then scan. Bigger list = more chances, more hours.
+      Files are sampled evenly across the whole crawl, so a small pull is still a
+      fair cross-section rather than one slice of the alphabet.</p>
+    <div class="grid">
+      <label class="field"><span>Which crawl</span>
+        <select id="c-crawl">${(cr.crawls||[]).map(c=>`<option value="${esc(c.id)}">${esc(c.id)} — ${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="field"><span>How much of it</span>
+        <select id="c-size">${(cr.sizes||[]).map(([n,label])=>
+          `<option value="${n}" ${n===15?'selected':''}>${esc(label)} — ${n} of 300 files</option>`).join('')}</select></label>
+      <label class="field"><span>Save as</span>
+        <input type="text" id="c-out" value="domains.csv"></label>
+    </div>
+    <p class="hint" id="c-est"></p>
+    <div class="actions"><button class="btn" id="c-go" ${st.running?'disabled':''}>Build company list</button></div>
+   </div>
+
+   <div class="panel">
+     <h2>Output ${st.running?`<span class="chip">running · ${st.label} · ${st.elapsed}s</span>`:''}</h2>
+     <pre class="log" id="log">${esc(st.log)||'Nothing has run yet.'}</pre>
+   </div>`;
+
+  const num = id => { const v=$(id).value.trim(); return v?+v:null };
+
+  const srcRows = Object.fromEntries(srcs.map(s=>[s.file,s.rows]));
+  const showScanEst = ()=>{
+    const n = srcRows[$('#r-src').value]||0, cap = num('#r-cap');
+    const el = $('#r-est'); if(!el) return;
+    el.textContent = cap
+      ? `${n.toLocaleString()} companies, but stopping after ${cap} pages read — a short test run.`
+      : `${n.toLocaleString()} companies · roughly ${scanEstimate(n)}. Safe to stop and resume.`;
+  };
+  $('#r-src').onchange = showScanEst; $('#r-cap').oninput = showScanEst; showScanEst();
+
+  const showCrawlEst = ()=>{
+    const files = +$('#c-size').value;
+    const n = files * (cr.per_file||1800);
+    $('#c-est').textContent =
+      `≈ ${n.toLocaleString()} companies. Building the list takes roughly `
+      + `${files < 20 ? 'half an hour' : files < 60 ? '1–2 hours' : files < 150 ? 'a few hours' : 'most of a day'}`
+      + `, and scanning the result afterwards would take ${scanEstimate(n)}.`;
+  };
+  $('#c-size').onchange = showCrawlEst; showCrawlEst();
+
+  $('#r-go').onclick = async ()=>{
+    try{ await post('/api/run',{job:'scan', source:$('#r-src').value,
+      gate:$('#r-gate').value, max_llm_calls:num('#r-cap'), max_pages:num('#r-mp'),
+      tier_d:true}); toast('Scan started'); renderRun() }
+    catch(e){ toast(e.message) } };
+  $('#c-go').onclick = async ()=>{
+    try{ await post('/api/run',{job:'crawl', crawl:$('#c-crawl').value,
+      files:+$('#c-size').value, out:$('#c-out').value});
+      toast('Building company list'); renderRun() }
+    catch(e){ toast(e.message) } };
+  $('#r-stop').onclick = async ()=>{ await post('/api/run/stop',{}); toast('Stopping…') };
+
+  clearInterval(pollTimer);
+  pollTimer = setInterval(async ()=>{
+    if(tab!=='run'){ clearInterval(pollTimer); return }
+    const s = await api('/api/run');
+    const log = $('#log'); if(!log) return;
+    const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 40;
+    log.textContent = s.log || 'Nothing has run yet.';
+    if(stick) log.scrollTop = log.scrollHeight;
+    if(!s.running && $('#r-go').disabled){ renderRun(); refreshStats() }
+    $('#r-go').disabled = s.running; $('#c-go').disabled = s.running;
+    $('#r-stop').disabled = !s.running;
+  }, 1200);
+}
+
+// ---------------------------------------------------------------- router
+async function render(){
+  if(tab!=='run') clearInterval(pollTimer);
+  drawTabs();
+  try{
+    if(tab==='gated') return await renderGated();
+    if(tab==='blocked') return await renderBlocked();
+    if(tab==='profile') return await renderProfile();
+    if(tab==='run') return await renderRun();
+    await loadRows(); renderList();
+  }catch(e){
+    $('#view').innerHTML = `<div class="empty"><h2>Something went wrong</h2><p>${esc(e.message)}</p></div>`;
+  }
+}
+
+document.addEventListener('keydown', e=>{
+  if(/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if(!LISTS.includes(tab)) return;
+  const k=e.key.toLowerCase();
+  if(k==='j'||k==='arrowdown'){ cursor=Math.min(cursor+1,rows.length-1); renderList(); e.preventDefault() }
+  else if(k==='k'||k==='arrowup'){ cursor=Math.max(cursor-1,0); renderList(); e.preventDefault() }
+  else if(k==='o'){ const r=rows[cursor]; if(r) window.open(r.url||r.page_url||('https://'+r.domain),'_blank') }
+  else if(k==='s'){ setStatus(cursor,'interesting') }
+  else if(k==='a'){ setStatus(cursor,'applied') }
+  else if(k==='x'){ setStatus(cursor,'dismissed') }
+  else if(k==='b'){ setStatus(cursor,'broken') }
+});
+
+refreshStats().then(render);
+setInterval(refreshStats, 15000);
+</script>
+</body>
+</html>

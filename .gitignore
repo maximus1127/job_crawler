@@ -1,0 +1,53 @@
+# ---------------------------------------------------------------- personal
+# Your job search, not anyone else's. Every user generates their own.
+profile.json
+blocklist.json
+
+# ---------------------------------------------------------------- your data
+# The store of everything scanned, plus your triage decisions. Large, personal,
+# and rebuilt from scratch by running a scan.
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.backup
+hits.jsonl
+
+# ---------------------------------------------------------------- crawl output
+# Company lists built from Common Crawl. These get big (a 300-file pull is
+# hundreds of MB) and everyone should generate their own fresh one.
+# starter.csv is the exception - it's committed deliberately as a small sample
+# so a new clone can produce results without waiting on a crawl first.
+*.csv
+!starter.csv
+*.csv.tmp
+
+# ---------------------------------------------------------------- python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.Python
+
+# ---------------------------------------------------------------- packaging
+*.zip
+*.tar.gz
+
+# ---------------------------------------------------------------- editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------------------------------------------------------- credentials
+# Nothing here reads these, but they are the files people accidentally commit.
+.env
+.env.*
+*.pem
+*.key
+.aws/

@@ -1,0 +1,14 @@
+# Everything else this project uses is in the Python standard library -
+# the web UI, the database, the crawler and the HTTP client all come free.
+#
+# Install both with:   python -m pip install -r requirements.txt
+
+# Reads Common Crawl's index files. Needed ONLY to build a company list
+# (ccquery.py / the "Find more companies" panel). Scanning a list you already
+# have works without it.
+duckdb
+
+# Needed ONLY if you switch tier D to the paid Claude API instead of running
+# a local model through Ollama (deepwatch.py --backend claude). The default
+# setup is local and free, so most people never need this.
+anthropic
