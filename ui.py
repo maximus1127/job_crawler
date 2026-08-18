@@ -436,6 +436,14 @@ class Handler(BaseHTTPRequestHandler):
             return False, f"{src} not found"
         argv = py + ["deepwatch.py", "run", src, "--db", "deepwatch.db",
                      "-o", "hits.jsonl", "--gate", b.get("gate", "tech")]
+        # Default is to resume - skip whatever was checked in the last week.
+        # "0" is the escape hatch for "I widened my profile", since a skipped
+        # page is never re-read against the new one; "never" goes straight to
+        # companies the store has never seen. Whitelisted, not passed through:
+        # this ends up in an argv.
+        again = str(b.get("recheck_after") or "").strip().lower()
+        if again in ("0", "never"):
+            argv += ["--recheck-after", again]
         if os.path.exists(PROFILE):
             argv += ["--profile", "profile.json"]
         if b.get("tier_d", True):

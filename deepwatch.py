@@ -39,7 +39,7 @@ honest UA. Turning any of that off will get you blocked and deserves to.
 import csv, json, os, re, sqlite3, sys, threading, time, argparse, hashlib
 import urllib.request, urllib.error, urllib.parse, urllib.robotparser
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 UA = "deepwatch/1.0 (personal job search; +contact: you@example.com)"
 HDRS = {"User-Agent": UA, "Accept": "*/*"}
@@ -95,6 +95,25 @@ CAREERS_PATHS = ["/careers", "/careers/", "/jobs", "/jobs/", "/join-us",
 
 SITEMAP_PATHS = ["/sitemap_index.xml", "/sitemap.xml", "/wp-sitemap.xml"]
 
+# urlopen's timeout is per socket operation, not a deadline: a host that
+# answers slowly enough - a WAF stalling an unknown client, say - takes ~29s to
+# return a 404 on a 15s TIMEOUT, and probe() makes up to a dozen requests. One
+# domain could hold a worker for minutes, and with 16 workers on a list where
+# such hosts are common the whole scan drops to a crawl with nothing to show for
+# it. So each domain gets a total budget, tracked per thread and enforced inside
+# get(): fetches shrink to whatever is left, and once it is gone they fail fast
+# and the remaining tiers are skipped rather than tried.
+PROBE_BUDGET = 60            # seconds of fetching per domain
+TIER_A_SHARE = 0.25          # ...of which the WordPress long shot may spend
+
+_budget = threading.local()
+
+
+def budget_left(default=None):
+    end = getattr(_budget, "end", None)
+    return default if end is None else end - time.time()
+
+
 _last_hit = {}
 # host -> RobotFileParser, or False when robots.txt was absent/unreachable.
 # Shared across worker threads; a duplicate fetch on a race is harmless.
@@ -102,6 +121,11 @@ _robots = {}
 
 
 def get(url, raw=True, timeout=TIMEOUT):
+    left = budget_left()
+    if left is not None:
+        if left <= 0:
+            raise TimeoutError(f"probe budget spent before {url}")
+        timeout = min(timeout, left)
     host = urllib.parse.urlparse(url).netloc
     wait = PER_HOST_DELAY - (time.time() - _last_hit.get(host, 0))
     if wait > 0:
@@ -127,7 +151,22 @@ def allowed(url):
         rp = urllib.robotparser.RobotFileParser()
         rp.set_url(f"{parts.scheme or 'https'}://{host}/robots.txt")
         try:
-            rp.read()
+            # Deliberately not rp.read(): that calls urlopen with no timeout at
+            # all, so a host which accepts the connection and then never answers
+            # parks the worker thread for good. Enough of those over a long list
+            # and every worker is blocked - the run stays alive, prints nothing
+            # further, and never finishes.
+            rq = urllib.request.Request(rp.url, headers=HDRS)
+            with urllib.request.urlopen(
+                    rq, timeout=max(1, min(TIMEOUT, budget_left(TIMEOUT)))) as r:
+                rp.parse(r.read(500_000).decode("utf-8", "replace").splitlines())
+        except urllib.error.HTTPError as e:
+            # 401/403 on robots.txt means "no crawlers", which is the same
+            # conclusion rp.read() draws. Any other status: no rules to obey.
+            if e.code in (401, 403):
+                rp.disallow_all = True
+            else:
+                rp = False
         except Exception:
             rp = False        # absent / unreachable -> proceed
         _robots[host] = rp
@@ -137,6 +176,26 @@ def allowed(url):
         return rp.can_fetch(UA, url)
     except Exception:
         return True
+
+
+def recheck_window(v):
+    """--recheck-after: days, or 'never' for "anything the store has already
+    seen stays put". The second is what you want mid-list: it goes straight to
+    companies you have never checked instead of refreshing old ones first."""
+    if str(v).strip().lower() == "never":
+        return float("inf")
+    days = float(v)
+    if days < 0:
+        raise argparse.ArgumentTypeError("days cannot be negative")
+    return days
+
+
+def norm_domain(d):
+    """The form the DB stores: lowercase, no scheme, no trailing slash. probe()
+    and the resume filter have to agree on this, or a restart matches nothing
+    and walks the whole list again."""
+    d = (d or "").strip().lower()
+    return d.replace("https://", "").replace("http://", "").strip("/")
 
 
 def load_targets(path):
@@ -377,14 +436,34 @@ def fingerprint(res):
     if res.get("page_text"):
         return hashlib.sha1(res["page_text"].encode("utf-8")).hexdigest()
     if res["postings"]:
-        sig = json.dumps(sorted((p.get("title", ""), p.get("url", ""))
+        sig = json.dumps(sorted((scalar(p.get("title")), scalar(p.get("url")))
                                 for p in res["postings"]))
         return hashlib.sha1(sig.encode("utf-8")).hexdigest()
     return None
 
 
+def scalar(v):
+    """JSON-LD is not a tidy schema. employmentType is a string on one site and
+    ["FULL_TIME"] on the next; location is sometimes a nested object. sqlite
+    refuses to bind a list, and it did it inside record() on the main thread -
+    so one badly-shaped posting killed the entire run, thousands of domains in,
+    and everything after it went unscanned. Flatten instead."""
+    if v is None:
+        return ""
+    if isinstance(v, str):
+        return v
+    if isinstance(v, (list, tuple, set)):
+        return ", ".join(x for x in (scalar(i) for i in v) if x)
+    if isinstance(v, dict):
+        for k in ("name", "title", "value", "@value"):
+            if k in v:
+                return scalar(v[k])
+        return json.dumps(v, ensure_ascii=False)[:200]
+    return str(v)
+
+
 def posting_key(domain, p):
-    raw = f"{domain}|{p.get('title','')}|{p.get('url','')}"
+    raw = f"{domain}|{scalar(p.get('title'))}|{scalar(p.get('url'))}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()
 
 
@@ -426,11 +505,13 @@ def record(con, res):
                        employment_type, stack, matches_profile, match_reason,
                        tier, first_seen, last_seen)
                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
-                    (key, dom, p.get("title", ""), p.get("url", ""),
-                     p.get("location", ""), p.get("employment_type", ""),
+                    (key, dom, scalar(p.get("title")), scalar(p.get("url")),
+                     scalar(p.get("location")),
+                     scalar(p.get("employment_type")),
                      json.dumps(p.get("stack", [])),
                      1 if p.get("matches_profile") else 0,
-                     p.get("match_reason", ""), p.get("tier", ""), ts, ts))
+                     scalar(p.get("match_reason")), scalar(p.get("tier")),
+                     ts, ts))
         fresh.append(dict(p, domain=dom))
     con.commit()
     return fresh
@@ -787,15 +868,20 @@ def tier_d(text, opts):
 def probe(target, verbose=False):
     if isinstance(target, str):                    # bare domain still works
         target = {"domain": target, "careers_url": "", "pages": None}
-    domain = target["domain"].strip().lower()
-    domain = domain.replace("https://", "").replace("http://", "").strip("/")
+    domain = norm_domain(target["domain"])
     if not domain:
         return None
+    # Tier A is a long shot - most sites are not WordPress with a jobs plugin -
+    # so cap it well short of the whole budget. Spending it all there would mean
+    # never fetching the careers URL ccquery already found, which is the one
+    # request most likely to work.
+    _budget.end = time.time() + PROBE_BUDGET * TIER_A_SHARE
     known = (target.get("careers_url") or "").strip()
     res = {"domain": domain, "careers_url": known, "pages": target.get("pages"),
            "postings": [], "page_url": None, "page_text": None, "tier": None}
 
     hits = tier_a(domain)
+    _budget.end = time.time() + PROBE_BUDGET * (1 - TIER_A_SHARE)
     if verbose:
         print(f"  tier A: {len(hits)} rows")
 
@@ -846,6 +932,7 @@ def probe(target, verbose=False):
                             or relevant(h["title"] + " " + h["text"]))]
     if hits:
         res["tier"] = hits[0]["tier"]
+    _budget.end = None
     return res
 
 
@@ -907,6 +994,13 @@ def main():
                         "job aggregators, not employers")
     b.add_argument("--db", default="deepwatch.db",
                    help="state store; unchanged pages skip the LLM entirely")
+    b.add_argument("--recheck-after", type=recheck_window, default=7,
+                   metavar="DAYS",
+                   help="leave a domain alone if the store checked it within "
+                        "this many days (default 7); 0 fetches the whole list "
+                        "again, 'never' skips everything already in the store. "
+                        "This is what makes a stopped run resume rather than "
+                        "replay the pages it already did")
     b.add_argument("--profile", help="JSON file of stack/roles/notes for tier D")
     b.add_argument("--blocklist", help="JSON file of {domains, locations} to skip "
                                        "(default: blocklist.json if present)")
@@ -928,6 +1022,10 @@ def main():
     b.add_argument("--num-ctx", type=int, default=8192,
                    help="ollama context window; must hold the page plus prompt")
     b.add_argument("--llm-timeout", type=int, default=600)
+    b.add_argument("--probe-budget", type=int, default=PROBE_BUDGET,
+                   metavar="SECS",
+                   help=f"seconds of fetching one domain may take before the "
+                        f"rest of its tiers are skipped (default {PROBE_BUDGET})")
     b.add_argument("--llm-concurrency", type=int,
                    help="parallel inference calls (default 2 local, 8 API)")
     b.add_argument("--max-llm-calls", type=int,
@@ -977,6 +1075,7 @@ def main():
         con.close()
         return
 
+    globals()["PROBE_BUDGET"] = args.probe_budget
     doms = load_targets(args.file)
     if args.max_pages:
         before = len(doms)
@@ -993,6 +1092,40 @@ def main():
               file=sys.stderr)
 
     con = open_db(args.db)
+
+    # Resume. The store already skips the LLM for an unchanged page, but the
+    # fetch in front of it - robots.txt, up to nine path guesses, sitemaps, all
+    # rate-limited to one request a second per host - is most of the wall clock
+    # on a list this size, and it was being paid again from row one on every
+    # restart. A stopped run then looked like a stuck one: hours of work and no
+    # new postings, because record() had already seen every one of them.
+    window = settled = None
+    if args.recheck_after > 0:
+        if args.recheck_after == float("inf"):
+            rows = con.execute("SELECT domain FROM pages")
+            window = settled = "already in the store"
+        else:
+            cutoff = (datetime.now(timezone.utc) - timedelta(
+                days=args.recheck_after)).isoformat(timespec="seconds")
+            rows = con.execute(
+                "SELECT domain FROM pages WHERE last_checked >= ?", (cutoff,))
+            window = settled = f"checked within the last {args.recheck_after:g} day(s)"
+        fresh = {r["domain"] for r in rows}
+        if fresh:
+            before = len(doms)
+            doms = [d for d in doms if norm_domain(d["domain"]) not in fresh]
+            print(f"  {before - len(doms)} domains {window} skipped - "
+                  f"resuming where the last run stopped ({len(doms)} left). "
+                  f"--recheck-after 0 re-reads them.", file=sys.stderr)
+    if not doms:
+        con.close()
+        print(f"Every domain in this list was {settled}, so there is "
+              "nothing to do." if settled else
+              "This list has nothing left in it once the filters are applied.")
+        print("Scan a bigger list, or pass --recheck-after 0 to read them "
+              "all again.")
+        return
+
     local = args.backend == "ollama"
     model = args.model or (DEFAULT_OLLAMA_MODEL if local else DEFAULT_MODEL)
     gate = args.llm_concurrency or LLM_CONCURRENCY[args.backend]
@@ -1035,7 +1168,9 @@ def main():
 
     n = new_total = new_match = 0
     last_tick = time.time()
-    with open(args.o, "w", encoding="utf-8") as fh, \
+    # Append, not truncate: a resumed run only probes the domains it has left,
+    # and "w" would throw away everything the interrupted run wrote.
+    with open(args.o, "a", encoding="utf-8") as fh, \
             ThreadPoolExecutor(max_workers=args.w) as ex:
         futs = {ex.submit(process, d, opts): d["domain"] for d in doms}
         for i, f in enumerate(as_completed(futs), 1):

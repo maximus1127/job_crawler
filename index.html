@@ -436,13 +436,20 @@ async function renderRun(){
         <input type="number" id="r-cap" min="1" placeholder="blank = whole list"></label>
       <label class="field"><span>Ignore job boards bigger than</span>
         <input type="number" id="r-mp" value="20" min="1"></label>
+      <label class="field"><span>Companies already checked</span>
+        <select id="r-again">
+          <option value="">Skip this week's — carry on where the last scan stopped</option>
+          <option value="never">Skip all of them — only companies I've never checked</option>
+          <option value="0">Read them all again — I changed what I'm looking for</option>
+        </select></label>
     </div>
     <p class="hint" id="r-est"></p>
     <div class="actions">
       <button class="btn primary" id="r-go" ${st.running?'disabled':''}>Start scan</button>
       <button class="btn danger" id="r-stop" ${st.running?'':'disabled'}>Stop</button>
       <span class="hint">Reading a page takes ~25s on your machine. Safe to stop
-        any time — progress is saved, and re-running skips pages already read.</span>
+        any time — a new scan carries on from where the last one stopped rather
+        than working through the list again.</span>
     </div>
    </div>
 
@@ -496,7 +503,7 @@ async function renderRun(){
   $('#r-go').onclick = async ()=>{
     try{ await post('/api/run',{job:'scan', source:$('#r-src').value,
       gate:$('#r-gate').value, max_llm_calls:num('#r-cap'), max_pages:num('#r-mp'),
-      tier_d:true}); toast('Scan started'); renderRun() }
+      recheck_after:$('#r-again').value, tier_d:true}); toast('Scan started'); renderRun() }
     catch(e){ toast(e.message) } };
   $('#c-go').onclick = async ()=>{
     try{ await post('/api/run',{job:'crawl', crawl:$('#c-crawl').value,

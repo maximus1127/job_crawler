@@ -123,8 +123,13 @@ Common Crawl index  ->  careers page URLs  ->  fetch  ->  filter  ->  read  ->  
    without losing anything relevant.
 4. **`ui.py`** serves the interface and remembers what you've seen.
 
-Results live in a local SQLite file. Re-running skips pages that haven't changed,
-so a weekly scan is fast and shows only what's new.
+Results live in a local SQLite file. A scan is safe to stop: the next one skips
+whatever was checked in the last week and carries on from there, so an
+interrupted run resumes rather than starting the list over. After a week, pages
+are fetched again but unchanged ones still skip the AI, so a weekly scan is fast
+and shows only what's new. If you widen your profile and want everything read
+again, set *Companies already checked* to **Read them again**
+(`--recheck-after 0` on the command line).
 
 ## Scaling up
 
@@ -167,6 +172,10 @@ own there is polite, and means an admin can reach you rather than just blocking.
 - **The index is a snapshot.** Common Crawl runs monthly, so some links are
   already dead. About 30% of raw careers URLs, though far fewer among actual
   matches.
+- **Slow sites get abandoned.** Each company gets about a minute of fetching
+  before the scan gives up and moves to the next one. Some sites stall an
+  unknown visitor deliberately, and without that limit a handful of them can
+  hold up the whole run. Raise it with `--probe-budget` if you'd rather wait.
 - **This finds openings. It doesn't apply for you**, and it shouldn't.
 
 ## Files
