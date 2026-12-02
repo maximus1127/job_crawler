@@ -62,14 +62,22 @@ MAX_PAGE_CHARS = 8000        # careers-page text handed to tier D
 PROFILE_FILE = "profile.json"
 DEFAULT_PROFILE = {"keywords": [], "roles": [], "vocabulary": [], "notes": ""}
 
-# $ per million tokens: (input, output). Cache reads bill at 0.1x input,
-# cache writes at 1.25x. Used only for the spend estimate printed after a run.
+# $ per million tokens: (input, output, cache read). Cache writes bill at 1.25x
+# input. Used only for the spend estimate printed after a run (and the UI's
+# up-front guess), so a stale row costs accuracy, not money.
 PRICES = {
-    "claude-opus-5":    (5.00, 25.00),
-    "claude-sonnet-5":  (3.00, 15.00),
-    "claude-haiku-4-5": (1.00,  5.00),
+    "claude-opus-5-5":   (4.00, 20.00, 0.20),
+    "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+    "claude-haiku-5-5":  (0.10,  0.50, 0.01),
+    "claude-opus-5":     (5.00, 25.00, 0.50),
+    "claude-sonnet-5":   (2.00, 10.00, 0.20),
+    "claude-haiku-4-5":  (1.00,  5.00, 0.10),
 }
-DEFAULT_MODEL = "claude-opus-5"
+DEFAULT_MODEL = "claude-opus-5-5"
+# Models that accept server-side refusal fallbacks: if a safety classifier
+# declines a page, the API re-runs it on a fallback model inside the same call
+# instead of returning nothing. Haiku has no server-side fallback.
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}
 DEFAULT_OLLAMA_MODEL = "gemma4:e4b"
 OLLAMA_URL = "http://localhost:11434/api/chat"
 # A local model is one process on one GPU: firing 16 concurrent requests at it
@@ -775,9 +783,9 @@ class Spend:
     def estimate(self, model):
         if self.local:
             return 0.0
-        inp, out = PRICES.get(model, PRICES[DEFAULT_MODEL])
+        inp, out, cread = PRICES.get(model, PRICES[DEFAULT_MODEL])
         t = self.tokens
-        return (t["input"] * inp + t["cache_read"] * inp * 0.1
+        return (t["input"] * inp + t["cache_read"] * cread
                 + t["cache_write"] * inp * 1.25 + t["output"] * out) / 1e6
 
 
@@ -786,7 +794,7 @@ def user_turn(text):
 
 
 def tier_d_claude(text, opts):
-    resp = opts["client"].messages.create(
+    req = dict(
         model=opts["model"],
         max_tokens=16000,
         system=[{"type": "text", "text": opts["system"],
@@ -795,6 +803,13 @@ def tier_d_claude(text, opts):
             "type": "json_schema", "schema": EXTRACT_SCHEMA}},
         messages=[{"role": "user", "content": user_turn(text)}],
     )
+    if opts["model"] in FALLBACK_MODELS:
+        # "default" routes by refusal category, so there's no model list to
+        # keep current. Any fallback block in the content is skipped below.
+        resp = opts["client"].beta.messages.create(
+            betas=["server-side-fallback-2026-07-01"], fallbacks="default", **req)
+    else:
+        resp = opts["client"].messages.create(**req)
     u = resp.usage
     opts["spend"].add(u.input_tokens or 0, u.output_tokens or 0,
                       u.cache_read_input_tokens or 0,
@@ -1153,13 +1168,17 @@ def main():
             preflight_ollama(args.ollama_url, model)
         else:
             import anthropic
-            opts["client"] = anthropic.Anthropic()
+            # Extra retries: a new API account has a low requests-per-minute
+            # limit, and 8 parallel calls can brush against it. A 429 that
+            # outlasts the retries leaves the page unextracted for next run.
+            opts["client"] = anthropic.Anthropic(max_retries=6)
             # The SDK resolves credentials lazily at request time, so without
             # this the whole run completes "successfully" extracting nothing.
             if not (opts["client"].api_key or opts["client"].auth_token):
-                sys.exit("--backend claude needs Anthropic credentials and none "
-                         "resolved.\n  Set ANTHROPIC_API_KEY, or run `ant auth "
-                         "login`.\n  Use --backend ollama to run locally instead.")
+                sys.exit("--backend claude needs an Anthropic API key and none "
+                         "was found.\n  Paste one in the UI (Run a scan -> AI "
+                         "that reads the pages), or set ANTHROPIC_API_KEY.\n"
+                         "  Use --backend ollama to run locally instead.")
             if model not in PRICES:
                 print(f"  note: no price on file for {model}; the spend "
                       f"estimate will use {DEFAULT_MODEL} rates", file=sys.stderr)
@@ -1217,7 +1236,8 @@ def main():
         if spend.halted:
             print(f"\n!! tier D stopped after the first unrecoverable error:\n"
                   f"   {spend.halted}\n"
-                  f"   Set ANTHROPIC_API_KEY, or run `ant auth login`, then re-run -\n"
+                  f"   Check your Anthropic API key (Run a scan tab in the UI, or\n"
+                  f"   ANTHROPIC_API_KEY) and that it can use {model}, then re-run -\n"
                   f"   pages already extracted are in the store and won't be paid for "
                   f"twice.", file=sys.stderr)
         elif spend.errors:
@@ -1236,7 +1256,8 @@ def main():
             print(f"     tokens in={t['input']} cache_read={t['cache_read']} "
                   f"cache_write={t['cache_write']} out={t['output']}")
             print(f"     estimated ${spend.estimate(model):.2f} on {model}")
-        if not local and spend.calls and not t["cache_read"] and not t["cache_write"]:
+        if (not local and spend.calls > spend.errors
+                and not t["cache_read"] and not t["cache_write"]):
             # Prefixes under the model's minimum (512 tokens on opus-5) are not
             # cached and say nothing about it - you just quietly pay full price.
             print("     note: prompt cache never engaged. The system prompt is "

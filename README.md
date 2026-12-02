@@ -11,8 +11,9 @@ pulls out every site with a careers page, fetches them, and uses a local AI mode
 to decide which openings match what you're looking for. Then it gives you a UI to
 work through the results.
 
-Everything runs on your own machine. No account, no API key, no cost per search,
-nothing sent to anyone.
+By default everything runs on your own machine. No account, no API key, no cost
+per search, nothing sent to anyone. If your computer can't run a local AI model,
+there's an optional paid Cloud mode that uses Claude instead (see below).
 
 **Works for any field.** The examples happen to be software because they had to
 be something. A nurse, an accountant, or a copywriter edits one file and the rest
@@ -31,6 +32,14 @@ is identical.
 
 Runs comfortably with ~4 GB of graphics memory. It works without a graphics card,
 just slower.
+
+**No decent graphics card?** Skip Ollama and the model download. Instead, on the
+**Run a scan** tab, switch *AI that reads the pages* to **Cloud (Claude)** and
+paste an Anthropic API key (from [platform.claude.com](https://platform.claude.com/settings/keys)).
+Claude then reads the pages instead of your computer. It's much faster, but you pay
+per page read, and the page text is sent to Anthropic. The page shows a rough cost before
+you start, and **Stop after N pages read** caps it. The key is checked when you
+save it and kept only on your computer, in `settings.json`, which git ignores.
 
 ## Get going
 

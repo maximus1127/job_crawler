@@ -45,6 +45,8 @@ Thumbs.db
 desktop.ini
 
 # ---------------------------------------------------------------- credentials
+# settings.json holds the Anthropic API key saved from the UI's Cloud option.
+settings.json
 # Nothing here reads these, but they are the files people accidentally commit.
 .env
 .env.*

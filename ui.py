@@ -6,8 +6,9 @@ ui - a local web front end for the job crawler.
 
 Everything runs on your machine. It reads deepwatch.db directly, saves your
 triage decisions back to it, and launches ccquery.py / deepwatch.py for you so
-you never have to remember a flag. Nothing is exposed to the network and no
-data leaves the box.
+you never have to remember a flag. Nothing is exposed to the network, and no
+data leaves the box unless you switch the AI to Cloud (Claude), which sends
+page text to Anthropic.
 
 Stdlib only - no framework, no build step, no npm.
 """
@@ -26,6 +27,14 @@ PORT = int(os.environ.get("JOBUI_PORT", "8765"))
 DB = os.path.join(ROOT, "deepwatch.db")
 PROFILE = os.path.join(ROOT, "profile.json")
 BLOCKLIST = os.path.join(ROOT, "blocklist.json")
+# Which AI reads pages, and the Anthropic API key if cloud is used. Gitignored:
+# it holds a credential. The key never goes back to the browser in full.
+SETTINGS = os.path.join(ROOT, "settings.json")
+CLOUD_MODELS = [
+    ("claude-opus-5-5",   "Claude Opus 5.5",   "most accurate"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5", "balanced"),
+    ("claude-haiku-5-5",  "Claude Haiku 5.5",  "cheapest and fastest"),
+]
 STATUSES = ("new", "interesting", "applied", "dismissed", "broken")
 
 # Phrases that mean the page exists but isn't a real careers page - expired
@@ -55,7 +64,9 @@ class Runner:
     def running(self):
         return self.proc is not None and self.proc.poll() is None
 
-    def start(self, label, argv):
+    def start(self, label, argv, env=None):
+        """`env` is for secrets: they go to the child through its environment,
+        never argv, because argv is echoed into the log the UI displays."""
         with self.lock:
             if self.running:
                 return False, "a job is already running"
@@ -65,7 +76,7 @@ class Runner:
             self.lines.append(f"$ {' '.join(argv[1:])}\n")
             try:
                 self.proc = subprocess.Popen(
-                    argv, cwd=ROOT, stdout=subprocess.PIPE,
+                    argv, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                     errors="replace", bufsize=1,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -309,6 +320,97 @@ def read_profile():
         return {"path": os.path.basename(path), "text": fh.read()}
 
 
+# --------------------------------------------------------------- AI settings
+def read_settings():
+    s = {"ai": "local", "cloud_model": dw.DEFAULT_MODEL, "api_key": ""}
+    try:
+        with open(SETTINGS, encoding="utf-8") as fh:
+            s.update(json.load(fh))
+    except (OSError, ValueError):
+        pass
+    if s["ai"] not in ("local", "cloud"):
+        s["ai"] = "local"
+    if s["cloud_model"] not in {m for m, _, _ in CLOUD_MODELS}:
+        s["cloud_model"] = dw.DEFAULT_MODEL
+    return s
+
+
+def write_settings(s):
+    with open(SETTINGS, "w", encoding="utf-8") as fh:
+        json.dump({k: s[k] for k in ("ai", "cloud_model", "api_key")}, fh, indent=2)
+    try:
+        os.chmod(SETTINGS, 0o600)           # owner-only where the OS honours it
+    except OSError:
+        pass
+
+
+def api_key(s):
+    """The key a scan would use: one saved here wins over the environment."""
+    if s.get("api_key"):
+        return s["api_key"], "saved"
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return os.environ["ANTHROPIC_API_KEY"], "environment"
+    return "", None
+
+
+def ai_state():
+    import importlib.util
+    s = read_settings()
+    key, src = api_key(s)
+    return {
+        "mode": s["ai"], "model": s["cloud_model"],
+        "models": [{"id": m, "label": label, "note": note,
+                    "price_in": dw.PRICES[m][0], "price_out": dw.PRICES[m][1]}
+                   for m, label, note in CLOUD_MODELS],
+        "has_key": bool(key), "key_source": src,
+        "key_hint": ("…" + key[-4:]) if len(key) > 8 else "",
+        "sdk": importlib.util.find_spec("anthropic") is not None,
+        "local_model": dw.DEFAULT_OLLAMA_MODEL,
+    }
+
+
+def check_key(key, model):
+    """Ask Anthropic whether the key works and can use `model`. Costs nothing:
+    the Models API doesn't run inference. Returns (ok, warning-or-error)."""
+    import anthropic
+    client = anthropic.Anthropic(api_key=key, max_retries=1, timeout=20)
+    try:
+        client.models.retrieve(model)
+        return True, ""
+    except anthropic.AuthenticationError:
+        return False, ("Anthropic rejected this key. Copy it again from "
+                       "platform.claude.com → API keys.")
+    except (anthropic.PermissionDeniedError, anthropic.NotFoundError):
+        return True, (f"Key saved, but it can't use {model}. Pick another "
+                      f"model, or check the key's workspace settings.")
+    except anthropic.APIConnectionError:
+        return True, "Key saved, but couldn't reach Anthropic to check it."
+    except anthropic.APIStatusError as e:
+        return True, f"Key saved, but the check failed ({e.status_code})."
+
+
+def update_ai(b):
+    s = read_settings()
+    if b.get("mode") in ("local", "cloud"):
+        s["ai"] = b["mode"]
+    if b.get("model") in {m for m, _, _ in CLOUD_MODELS}:
+        s["cloud_model"] = b["model"]
+    warning = ""
+    if b.get("forget_key"):
+        s["api_key"] = ""
+    key = str(b.get("api_key") or "").strip()
+    if key:
+        if not re.fullmatch(r"[A-Za-z0-9_\-]{20,300}", key):
+            return 400, {"error": "That doesn't look like an API key. They "
+                                  "start with sk-ant- and have no spaces."}
+        ok, warning = check_key(key, s["cloud_model"])
+        if not ok:
+            return 400, {"error": warning}
+        s["api_key"] = key
+    write_settings(s)
+    return 200, dict(ai_state(), warning=warning)
+
+
 # --------------------------------------------------------------- http
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -363,15 +465,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, RUNNER.state())
             if u.path == "/api/health":
                 return self._send(200, health())
+            if u.path == "/api/ai":
+                return self._send(200, ai_state())
             self._send(404, {"error": "not found"})
         except Exception as e:
             self._send(500, {"error": f"{type(e).__name__}: {e}"})
 
     # ---------------------------------------------------------- POST
+    def _same_origin(self):
+        """Only this page may change things. Any website open in the same
+        browser can send requests to localhost; demanding a JSON content type
+        forces the browser to ask permission first (which this server never
+        grants), and the Host check defeats DNS rebinding. That matters now an
+        API key lives here: otherwise a hostile page could start a paid scan."""
+        host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+        return host in ("localhost", "127.0.0.1") and ctype == "application/json"
+
     def do_POST(self):
         u = urlparse(self.path)
+        if not self._same_origin():
+            return self._send(403, {"error": "forbidden"})
         try:
             b = self._body()
+            if u.path == "/api/ai":
+                return self._send(*update_ai(b))
             if u.path == "/api/status":
                 if b.get("status") not in STATUSES:
                     return self._send(400, {"error": "bad status"})
@@ -446,17 +564,29 @@ class Handler(BaseHTTPRequestHandler):
             argv += ["--recheck-after", again]
         if os.path.exists(PROFILE):
             argv += ["--profile", "profile.json"]
+        env = None
         if b.get("tier_d", True):
-            argv += ["--tier-d", "--backend", b.get("backend", "ollama")]
-            if b.get("model"):
-                argv += ["--model", b["model"]]
+            # The backend comes from saved settings, not the request, so what
+            # runs is always what the AI panel shows.
+            s = read_settings()
+            if s["ai"] == "cloud":
+                key, _ = api_key(s)
+                if not key:
+                    return False, ("Cloud AI is selected but there's no API key. "
+                                   "Paste one in the AI panel above, or switch "
+                                   "to Local.")
+                argv += ["--tier-d", "--backend", "claude",
+                         "--model", s["cloud_model"]]
+                env = dict(os.environ, ANTHROPIC_API_KEY=key)
+            else:
+                argv += ["--tier-d", "--backend", "ollama"]
             if b.get("max_llm_calls"):
                 argv += ["--max-llm-calls", str(int(b["max_llm_calls"]))]
         if b.get("max_pages"):
             argv += ["--max-pages", str(int(b["max_pages"]))]
         if b.get("workers"):
             argv += ["-w", str(int(b["workers"]))]
-        return RUNNER.start(f"scan {src}", argv)
+        return RUNNER.start(f"scan {src}", argv, env)
 
     def _file(self, name, ctype):
         path = os.path.join(ROOT, name)
@@ -489,14 +619,29 @@ def health():
     except Exception:
         out["ollama"], out["models"], out["model_ok"] = False, [], False
 
+    out["ai"] = ai = ai_state()
     problems = []
-    if not out["ollama"]:
+    if ai["mode"] == "cloud":
+        # Ollama is irrelevant here - the whole point of cloud mode is a
+        # machine that can't run it.
+        if not ai["sdk"]:
+            problems.append({"what": "the anthropic package isn't installed",
+                             "why": "Cloud AI needs it to talk to Claude.",
+                             "fix": "python -m pip install anthropic"})
+        elif not ai["has_key"]:
+            problems.append({"what": "Cloud AI has no API key",
+                             "why": "Claude reads the pages, and needs your key "
+                                    "to do it.",
+                             "fix": "Run a scan tab → paste your key"})
+    elif not out["ollama"]:
         problems.append({"what": "Ollama isn't running",
-                         "why": "Reading pages needs it. Nothing can be scanned.",
+                         "why": "The local AI needs it. Or switch to Cloud AI "
+                                "on the Run a scan tab.",
                          "fix": "Install from ollama.com, then run:  ollama serve"})
     elif not out["model_ok"]:
         problems.append({"what": f"the {out['model']} model isn't downloaded",
-                         "why": "This is the model that reads careers pages.",
+                         "why": "This is the model that reads careers pages. Or "
+                                "switch to Cloud AI on the Run a scan tab.",
                          "fix": f"ollama pull {out['model']}"})
     if not out["duckdb"]:
         problems.append({"what": "the duckdb package isn't installed",

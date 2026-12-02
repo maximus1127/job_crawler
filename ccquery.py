@@ -75,9 +75,21 @@ def sqlstr(s):
     return "'" + str(s).replace("\\", "/").replace("'", "''") + "'"
 
 
-def fetch(url):
-    with urllib.request.urlopen(url, timeout=60) as r:
-        return r.read()
+def fetch(url, attempts=8):
+    """GET with back-off. data.commoncrawl.org throttles in bursts of 503s that
+    last several seconds; one unlucky request shouldn't end the run."""
+    import time, urllib.error
+    for i in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 500, 502, 503, 504) or i == attempts - 1:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if i == attempts - 1:
+                raise
+        time.sleep(min(2 * 1.5 ** i, 30))
 
 
 def list_crawls():
@@ -126,6 +138,18 @@ def build_sql(source, out, use_s3):
 INSTALL httpfs; LOAD httpfs;
 SET s3_region='us-east-1';
 SET preserve_insertion_order=false;   -- lets DuckDB stream, caps memory
+-- Common Crawl's CloudFront throttles with 503s under load. DuckDB's defaults
+-- (3 quick retries, and a per-host quota that refuses throttled retries once
+-- spent) turn one 503 into a dead run. Fewer threads = fewer parallel range
+-- requests; patient exponential back-off rides out the throttling.
+SET threads=2;
+SET http_retries=15;
+SET http_retry_wait_ms=2000;
+SET http_retry_throttled_wait_ms=2000;
+SET http_retry_backoff=1.5;
+SET http_retry_quota_throttled=false;
+SET http_timeout=120;
+SET disable_parquet_prefetching=true;  -- prefetch fans out parallel range reads
 {secret}
 COPY (
   SELECT url_host_registered_domain AS domain,
